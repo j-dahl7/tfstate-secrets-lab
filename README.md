@@ -50,15 +50,31 @@ the documented Terraform 1.11 compatibility floor.
 
 ## Run the examples
 
-Initialize, review, and apply one example at a time:
+The checked-in examples default to local state. Supply a protected, encrypted
+backend declaration separately in a private working copy before initializing.
+Use a separate state key per example, configure authentication outside source
+control and verify the selected backend and workspace. Keep state, backups and
+saved plans private. The traditional examples intentionally persist a synthetic
+secret even when the backend is encrypted.
+
+Choose just one directory. The commands below select the AWS write-only example.
+For Azure, first set the subscription and operator address as described below.
 
 ```bash
-terraform -chdir=01-good-write-only init -lockfile=readonly
-terraform -chdir=01-good-write-only plan
-terraform -chdir=01-good-write-only apply
+example=01-good-write-only
+terraform -chdir="$example" init -lockfile=readonly
+terraform -chdir="$example" plan
 ```
 
-**Both** Azure examples keep the Key Vault firewall deny-by-default and require
+Review the scope, cost, state location and planned changes. Only then run the
+separate apply step, which creates a fresh plan. Check it again before approving.
+
+```bash
+terraform -chdir="$example" apply
+```
+
+**Both** Azure examples use a default-deny Key Vault firewall with an explicit
+trusted Azure services exception (`bypass = "AzureServices"`). They require
 the exact globally routable public IPv4 address of the trusted operator. Supply
 one canonical `/32` only. Private, shared, loopback, link-local, documentation,
 benchmarking, multicast, reserved, IPv6, and broad network ranges are rejected.
@@ -70,15 +86,12 @@ the secret state-handling mechanism as the security behavior under comparison:
 ```bash
 export TF_VAR_operator_ip_cidr="YOUR_CURRENT_PUBLIC_IPV4/32" # replace before running
 
-terraform -chdir=03-azure-write-only init -lockfile=readonly
-terraform -chdir=03-azure-write-only plan
-terraform -chdir=03-azure-write-only apply
-
-# Same firewall, same variable, traditional secret handling
-terraform -chdir=02-azure-traditional init -lockfile=readonly
-terraform -chdir=02-azure-traditional plan
-terraform -chdir=02-azure-traditional apply
+# Select one Azure example in place of the AWS directory above.
+example=03-azure-write-only
 ```
+
+For the traditional comparison, use `02-azure-traditional` separately and
+repeat the same review with a distinct backend key.
 
 The intentionally leaky example is firewalled too, on purpose. It is the vault
 whose secret is recoverable from state, so it is the one that least deserves an
@@ -111,10 +124,18 @@ The scanner's contract is:
 |---:|---|
 | `0` | No likely secret-bearing values detected |
 | `1` | One or more likely secret-bearing fields detected; values remain redacted |
-| `2` | Tool, usage, pull, empty-state, or JSON-parse failure |
+| `2` | Tool, usage, pull, empty-state, JSON-parse or state-structure failure |
 
 Exit `2` is deliberately fail-closed. An unavailable or malformed state is not
 evidence that the state is clean.
+
+The scanner checks raw state from `terraform state pull`. It flags populated
+`value_wo` and `secret_string_wo` in the lab resources while allowing null
+fields and version metadata. Resource entries need a type and an instances
+list. Each instance needs a nonempty attributes object and each output
+needs a value field. An empty instances list is allowed only when other
+attributes or outputs are available to inspect. Duplicate JSON keys are
+rejected. These checks cover the structures inspected by the scanner.
 
 ## Confirm the cloud object without retrieving the secret
 
@@ -175,11 +196,11 @@ used as the passing security baseline.
 ## Cleanup
 
 Destroy the exact example you applied, confirm the named cloud resources are
-gone, and then remove only that example's local state through your approved
+gone, then retire the corresponding state and backups through your approved
 secure-data process:
 
 ```bash
-terraform -chdir=01-good-write-only destroy
+terraform -chdir="$example" destroy
 ```
 
 AWS examples set a zero-day recovery window for disposable cleanup; that is

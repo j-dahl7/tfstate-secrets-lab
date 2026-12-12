@@ -19,8 +19,8 @@ WRITE_ONLY_METADATA_KEY = re.compile(r"(?:_wo_version$|^has_.*_wo$)", re.IGNOREC
 SENSITIVE_RESOURCE_ATTRIBUTES = {
     "random_password": {"bcrypt_hash", "result"},
     "random_string": {"result"},
-    "aws_secretsmanager_secret_version": {"secret_binary", "secret_string"},
-    "azurerm_key_vault_secret": {"value"},
+    "aws_secretsmanager_secret_version": {"secret_binary", "secret_string", "secret_string_wo"},
+    "azurerm_key_vault_secret": {"value", "value_wo"},
 }
 
 AZURE_PERMISSION_VALUES = {
@@ -69,27 +69,32 @@ def walk_attributes(value: Any, prefix: tuple[str, ...] = ()) -> Iterable[tuple[
 
 def scan_state(state: dict[str, Any]) -> list[str]:
     findings: set[str] = set()
+    if not isinstance(state, dict):
+        raise ValueError("state root must be an object")
 
     resources = state.get("resources", [])
-    if resources is not None and not isinstance(resources, list):
+    if not isinstance(resources, list):
         raise ValueError("resources must be a list")
 
-    for resource_index, resource in enumerate(resources or []):
+    # A count-zero resource may coexist with populated resources or outputs.
+    has_attributes = False
+    for resource_index, resource in enumerate(resources):
         if not isinstance(resource, dict):
             raise ValueError("resource entries must be objects")
-        resource_type = str(resource.get("type", "unknown"))
-        instances = resource.get("instances", [])
+        resource_type = resource.get("type")
+        if not isinstance(resource_type, str) or not resource_type.strip() or resource_type != resource_type.strip():
+            raise ValueError("invalid resource type")
+        instances = resource.get("instances")
         if not isinstance(instances, list):
             raise ValueError("resource instances must be a list")
 
         for instance_index, instance in enumerate(instances):
             if not isinstance(instance, dict):
                 raise ValueError("resource instance must be an object")
-            attributes = instance.get("attributes", {})
-            if attributes is None:
-                continue
-            if not isinstance(attributes, dict):
-                raise ValueError("resource attributes must be an object")
+            attributes = instance.get("attributes")
+            if not isinstance(attributes, dict) or not attributes:
+                raise ValueError("resource attributes must be a nonempty object")
+            has_attributes = True
 
             for path, value in walk_attributes(attributes):
                 if not path or not populated(value):
@@ -113,12 +118,16 @@ def scan_state(state: dict[str, Any]) -> list[str]:
                     )
 
     outputs = state.get("outputs", {})
-    if outputs is not None and not isinstance(outputs, dict):
+    if not isinstance(outputs, dict):
         raise ValueError("outputs must be an object")
-    for output_index, (name, output) in enumerate((outputs or {}).items()):
-        if not isinstance(output, dict):
-            continue
-        value = output.get("value")
+    if not has_attributes and not outputs:
+        raise ValueError("no attributes or outputs to inspect")
+    for output_index, (name, output) in enumerate(outputs.items()):
+        if not isinstance(output, dict) or "value" not in output:
+            raise ValueError("output entries must be objects with a value field")
+        if "sensitive" in output and not isinstance(output["sensitive"], bool):
+            raise ValueError("output sensitivity must be a boolean")
+        value = output["value"]
         if not populated(value):
             continue
         suspicious_name = bool(SECRET_KEY.search(str(name))) and not REFERENCE_KEY.search(str(name))
@@ -128,10 +137,24 @@ def scan_state(state: dict[str, Any]) -> list[str]:
     return sorted(findings)
 
 
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # Never let a later duplicate silently replace an earlier field.
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
+
+
+def reject_constant(_: str) -> None:
+    raise ValueError("invalid JSON number")
+
+
 def load_state(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8")
-        state = json.loads(raw)
+        state = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise ValueError("state could not be read as JSON") from None
     if not isinstance(state, dict):
@@ -146,14 +169,11 @@ def main(argv: list[str]) -> int:
 
     try:
         state = load_state(Path(argv[1]))
-        if not state.get("resources") and not state.get("outputs"):
-            print("ERROR: Terraform state contains no resources or outputs", file=sys.stderr)
-            return 2
         findings = scan_state(state)
-    except ValueError:
+    except (ValueError, RecursionError):
         # Do not echo parser input or exception text; malformed state may itself
         # contain a secret value.
-        print("ERROR: Terraform state is not valid parseable JSON", file=sys.stderr)
+        print("ERROR: Terraform state is unreadable, malformed or empty", file=sys.stderr)
         return 2
 
     if findings:
