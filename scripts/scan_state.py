@@ -131,7 +131,13 @@ def scan_state(state: dict[str, Any]) -> list[str]:
         if not populated(value):
             continue
         suspicious_name = bool(SECRET_KEY.search(str(name))) and not REFERENCE_KEY.search(str(name))
-        if output.get("sensitive") is True or suspicious_name:
+        suspicious_nested = any(
+            populated(child) and SECRET_KEY.search(path[-1])
+            and not REFERENCE_KEY.search(path[-1])
+            and not WRITE_ONLY_METADATA_KEY.search(path[-1])
+            for path, child in walk_attributes(value)
+        )
+        if output.get("sensitive") is True or suspicious_name or suspicious_nested:
             findings.add(f"outputs entry [{output_index}]: persisted sensitive value is present")
 
     return sorted(findings)

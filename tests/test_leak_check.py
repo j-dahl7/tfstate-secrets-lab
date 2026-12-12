@@ -216,6 +216,31 @@ class LeakCheckTests(unittest.TestCase):
 
 
 class SecureExampleContractTests(unittest.TestCase):
+    def test_source_scanner_separates_comments_and_quoted_braces(self):
+        source = '''
+        /* resource "random_password" "example" {} */
+        resource "azurerm_key_vault_secret" "example" {
+          name = "# } // /* text"
+          // value = "unused"
+          /* } */
+          value = local.demo
+        }
+        '''
+        self.assertEqual(security.scan_text(source), [(7, "state-persisted value argument")])
+        self.assertTrue(security.scan_text('resource "azurerm_key_vault_secret" "x" { value = local.demo }'))
+
+    def test_secure_example_requires_real_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            expected = "azurerm_key_vault_secret"
+            self.assertTrue(security.verify_example(path, expected))
+            for source in ('/* resource "azurerm_key_vault_secret" "example" {} */',
+                           'ephemeral "random_password" "db_password" {}\n'
+                           'resource "azurerm_key_vault_secret" "example" { value_wo = local.demo }',
+                           '/* unclosed'):
+                (path / "main.tf").write_text(source, encoding="utf-8")
+                self.assertTrue(security.verify_example(path, expected))
+
     def test_checked_in_secure_examples_pass(self) -> None:
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "check_terraform_security.py")],

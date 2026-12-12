@@ -50,6 +50,16 @@ class ScannerTests(unittest.TestCase):
         self.check(state, 1)
         self.check({"outputs": state["outputs"]}, 1)
 
+    def test_nested_outputs_report_only_the_output_position(self):
+        for field, value, expected in (
+            ("private_key", MARKER, 1), ("api_token", MARKER, 1),
+            ("secret_id", MARKER, 0), ("password", None, 0),
+        ):
+            with self.subTest(field=field):
+                self.check({"outputs": {"info": {
+                    "sensitive": False, "value": [{MARKER: [{field: value}]}],
+                }}}, expected)
+
     def test_malformed_resource_invalidates_otherwise_clean_state(self):
         instance = {"attributes": {"id": MARKER}}
         for index, resource in enumerate((
