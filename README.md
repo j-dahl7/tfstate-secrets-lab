@@ -9,6 +9,11 @@ Terraform 1.11 write-only provider arguments.
 > Run them only in a disposable, access-restricted lab account with synthetic
 > values. Never commit a state file, upload one as a CI artifact, paste one into
 > a ticket, or print its attributes to prove the leak.
+>
+> **Cleanup can be irreversible.** Both AWS examples set the recovery window
+> to zero. Both Azure examples disable purge protection and request a purge of
+> soft-deleted vaults during destruction. Never use an existing vault, shared
+> state or real secrets in these examples.
 
 ## Layout
 
@@ -20,8 +25,11 @@ Terraform 1.11 write-only provider arguments.
 | `03-azure-write-only` | Azure | Ephemeral password and `value_wo`; value is not persisted |
 
 The secure examples are guarded against regression by
-`scripts/check_terraform_security.py`. The state scanner reports field
-resource/instance positions only and never reports attribute names or values.
+`scripts/check_terraform_security.py`. This source check targets the syntax
+of these four examples and cannot replace Terraform validation. The state
+scanner checks nested output objects and lists as well as resource attributes.
+It reports only resource, instance or output positions and never displays
+attribute names or values.
 Known Key Vault permission lists and boolean authorization settings are not
 secret material; that exception is restricted to the relevant resource schema
 and valid setting types. Actual secret values and unknown secret-like fields
