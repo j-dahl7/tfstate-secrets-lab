@@ -221,4 +221,4 @@ the same lab-only reason.
 
 ## License
 
-MIT. Use the lab for demos and education.
+MIT. Use the lab for demos and education. See [LICENSE](LICENSE).
